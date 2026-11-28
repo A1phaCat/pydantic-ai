@@ -535,6 +535,14 @@ class ModelRequestParameters:
     without changing it.
     """
 
+    forced_tool_choice_rejected: bool = field(default=False, repr=False, compare=False)
+    """Whether this model rejected forced tool use earlier in the current run.
+
+    Set by the agent loop after a provider explicitly reports that it only accepts automatic tool choice. Model
+    adapters use it to send the request with automatic tool choice without mutating the model profile, which may be
+    shared by concurrent runs.
+    """
+
     def instruction_visibility_of(self, part: InstructionPart) -> InstructionVisibility:
         """The [`InstructionVisibility`][pydantic_ai.models.InstructionVisibility] of an instruction part."""
         if part.id is not None and (visibility := (self.instruction_visibility or {}).get(str(part.id))):

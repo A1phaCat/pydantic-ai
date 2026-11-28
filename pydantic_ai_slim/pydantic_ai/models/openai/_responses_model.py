@@ -186,6 +186,7 @@ from ._computer import (
 )
 from ._errors import (
     check_azure_content_filter,
+    forced_tool_choice_rejection,
     is_azure,
     map_api_errors,
     map_connection_error,
@@ -2036,6 +2037,8 @@ class OpenAIResponsesModel(Model[AsyncOpenAI]):
                 # https://github.com/pydantic/pydantic-ai/pull/11934.
                 if model_response := check_azure_content_filter(e, self.client, self.system, self.model_name):
                     return model_response
+                if unsupported := forced_tool_choice_rejection(e, self.model_name, create_params.get('tool_choice')):
+                    raise unsupported from e
                 raise
 
     async def _create_on_websocket(
@@ -2424,6 +2427,7 @@ class OpenAIResponsesModel(Model[AsyncOpenAI]):
                 self.model_name,
                 openai_profile,
                 model_settings,
+                model_request_parameters,
                 thinking=self._request_thinks(model_settings, model_request_parameters),
             )
             tool_choice = 'required' if supports else 'auto'
@@ -2489,6 +2493,7 @@ class OpenAIResponsesModel(Model[AsyncOpenAI]):
             self.model_name,
             self.profile,
             model_settings,
+            model_request_parameters,
             thinking=self._request_thinks(model_settings, model_request_parameters),
         )
         if tool_choice_mode == 'required' and len(tool_names) == 1 and supports:

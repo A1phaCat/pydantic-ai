@@ -13,7 +13,12 @@ from pydantic import BaseModel, ValidationError
 
 from ... import ModelAPIError, ModelHTTPError, _model_errors, _utils
 from ..._utils import is_str_dict as _is_str_dict
-from ...exceptions import ModelConnectionError, ModelContextWindowExceededError, ModelRequestRejectedError
+from ...exceptions import (
+    ModelConnectionError,
+    ModelContextWindowExceededError,
+    ModelFeatureUnsupportedError,
+    ModelRequestRejectedError,
+)
 from ...messages import ModelResponse
 from .. import (
     _suggest_known_model_id_from_provider_error,  # pyright: ignore[reportPrivateUsage]
@@ -55,6 +60,34 @@ def map_status_error(e: APIStatusError, model_name: str, model_id_namespace: str
         message=e.message,
         headers=dict(e.response.headers),
     )
+
+
+def forced_tool_choice_rejection(
+    error: APIStatusError, model_name: str, tool_choice: object
+) -> ModelFeatureUnsupportedError | None:
+    """The typed error for an API that explicitly says it only supports automatic tool choice."""
+    if error.status_code not in (400, 422) or not _tool_choice_forces(tool_choice):
+        return None
+    message = error.message.casefold()
+    if 'tool_choice' not in message or 'auto' not in message:
+        return None
+    if not any(
+        phrase in message
+        for phrase in ('only "auto"', "only 'auto'", 'only auto', 'must be "auto"', "must be 'auto'", 'must be auto')
+    ):
+        return None
+    return ModelFeatureUnsupportedError(model_name, 'tool_choice', error.message)
+
+
+def _tool_choice_forces(tool_choice: object) -> bool:
+    if tool_choice == 'required':
+        return True
+    if not _utils.is_str_dict(tool_choice):
+        return False
+    if tool_choice.get('type') in ('function', 'computer'):
+        return True
+    allowed_tools = tool_choice.get('allowed_tools')
+    return _utils.is_str_dict(allowed_tools) and allowed_tools.get('mode') == 'required'
 
 
 def map_transport_status_error(e: httpx2.HTTPStatusError, model_name: str, model_id_namespace: str) -> ModelHTTPError:

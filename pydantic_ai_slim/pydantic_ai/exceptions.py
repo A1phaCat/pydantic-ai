@@ -970,11 +970,12 @@ ModelFeature: TypeAlias = Literal['tool_output', 'native_output', 'text_output',
 
 
 class ModelFeatureUnsupportedError(ModelRequestRejectedError, UserError):
-    """Raised by Pydantic AI before sending a request that asks for something this model can't do, but another model might.
+    """Raised when a request asks for something this model can't do, but another model might.
 
-    The model's profile or class says it doesn't support the
+    Usually the model's profile or class says it doesn't support the
     [`feature`][pydantic_ai.exceptions.ModelFeatureUnsupportedError.feature] the request asks for, like Native
-    Output on a model without JSON schema output, so the request is never sent. As a
+    Output on a model without JSON schema output, so the request is never sent. A provider may also report a
+    limitation that the profile didn't know about, such as an OpenAI-compatible API rejecting forced tool choice. As a
     [`ModelRequestRejectedError`][pydantic_ai.exceptions.ModelRequestRejectedError],
     [`ModelFallback`][pydantic_ai.capabilities.ModelFallback] and
     [`FallbackModel`][pydantic_ai.models.fallback.FallbackModel] fall back on it by default, to a model that may

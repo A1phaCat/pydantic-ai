@@ -9,6 +9,17 @@ from pydantic_ai.settings import ModelSettings, ToolOrOutput
 ResolvedToolChoice = Literal['none', 'auto', 'required'] | tuple[Literal['auto', 'required'], set[str]]
 
 
+def resolved_tool_choice_forces(tool_choice: ResolvedToolChoice) -> bool:
+    """Whether a resolved tool choice requires the model to call a tool."""
+    return tool_choice == 'required' or (isinstance(tool_choice, tuple) and tool_choice[0] == 'required')
+
+
+def explicit_tool_choice_forces(model_settings: ModelSettings | None) -> bool:
+    """Whether the user explicitly required a function tool call."""
+    explicit_choice = (model_settings or {}).get('tool_choice')
+    return explicit_choice == 'required' or (isinstance(explicit_choice, list) and bool(explicit_choice))
+
+
 def resolve_tool_choice(  # noqa: C901
     model_settings: ModelSettings | None,
     model_request_parameters: ModelRequestParameters,
@@ -223,7 +234,7 @@ def support_tool_forcing(
     explicit_choice = (model_settings or {}).get('tool_choice')
     # `ToolOrOutput` and `[]` only resolve to a forced choice when the output type rules out direct output, so like
     # an output tool's forcing, they fall back rather than raising.
-    explicit_forcing = explicit_choice == 'required' or (isinstance(explicit_choice, list) and bool(explicit_choice))
+    explicit_forcing = explicit_tool_choice_forces(model_settings)
     if unavailable_reason is not None:
         if explicit_forcing:
             message = f'tool_choice={explicit_choice!r} is not supported by model {model_name!r}. {unavailable_reason}'

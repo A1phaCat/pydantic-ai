@@ -129,7 +129,7 @@ from ._chat_completions import (
 )
 from ._chat_streaming import OpenAIStreamedResponse
 from ._citations import map_chat_content
-from ._errors import check_azure_content_filter, is_azure, map_api_errors
+from ._errors import check_azure_content_filter, forced_tool_choice_rejection, is_azure, map_api_errors
 from ._model_names import OpenAIModelName
 from ._model_response_streaming import ModelResponseStreamedResponse
 from ._reasoning import (
@@ -637,6 +637,8 @@ class OpenAIChatModel(Model[AsyncOpenAI]):
                 # https://github.com/pydantic/pydantic-ai/pull/11934.
                 if model_response := check_azure_content_filter(e, self.client, self.system, self.model_name):
                     return model_response
+                if unsupported := forced_tool_choice_rejection(e, self.model_name, tool_choice):
+                    raise unsupported from e
                 raise
 
     def _validate_completion(self, response: chat.ChatCompletion) -> LenientChatCompletion:
@@ -1029,6 +1031,7 @@ class OpenAIChatModel(Model[AsyncOpenAI]):
             self.model_name,
             self.profile,
             model_settings,
+            model_request_parameters,
             thinking=self._request_thinks(model_settings, model_request_parameters),
         )
 

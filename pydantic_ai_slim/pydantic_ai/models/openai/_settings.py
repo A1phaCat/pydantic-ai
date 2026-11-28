@@ -16,7 +16,8 @@ from typing_extensions import TypedDict
 
 from ...profiles.openai import OpenAIModelProfile
 from ...settings import ModelSettings
-from .._tool_choice import support_tool_forcing, tool_forcing_unavailable_reason
+from .. import ModelRequestParameters
+from .._tool_choice import FORCING_UNSUPPORTED_REASON, support_tool_forcing, tool_forcing_unavailable_reason
 
 
 def echoed_store(response: responses.Response, model_settings: OpenAIResponsesModelSettings) -> bool | None:
@@ -497,6 +498,7 @@ def support_openai_tool_forcing(
     model_name: str,
     openai_profile: OpenAIModelProfile,
     model_settings: OpenAIChatModelSettings | OpenAIResponsesModelSettings,
+    model_request_parameters: ModelRequestParameters,
     *,
     thinking: bool,
 ) -> bool:
@@ -504,7 +506,9 @@ def support_openai_tool_forcing(
     return support_tool_forcing(
         model_name,
         model_settings,
-        tool_forcing_unavailable_reason(
+        FORCING_UNSUPPORTED_REASON
+        if model_request_parameters.forced_tool_choice_rejected
+        else tool_forcing_unavailable_reason(
             openai_profile,
             thinking=thinking,
             thinking_remedy="Disable thinking with `thinking=False` or `openai_reasoning_effort='none'`",

@@ -173,6 +173,7 @@ from .models._continuation import (
     resumed_response,
 )
 from .models._request_timeout import enforce_request_deadline, start_request_deadline, without_carried_deadline
+from .models._tool_choice import explicit_tool_choice_forces, resolve_tool_choice, resolved_tool_choice_forces
 from .models._unwrap import unwrap_model
 from .models.wrapper import serving_wrapper_scope
 from .output import OutputDataT, OutputSpec, PendingModelResponse, StructuredOutputMode
@@ -1363,6 +1364,8 @@ class GraphAgentState:
     """Internal: the default output mode each model's first request this run resolved to, keyed by model ID.
 
     See `_keep_default_output_mode`."""
+    models_rejecting_forced_tool_choice: set[str] = dataclasses.field(default_factory=set[str])
+    """Internal: model IDs whose API rejected forced tool use earlier in this run."""
     compactions: list[_messages.CompactionRecord] = dataclasses.field(default_factory=list[_messages.CompactionRecord])
     """The compactions this run kept, in order; see [`AgentRunResult.compactions`][pydantic_ai.agent.AgentRunResult.compactions]."""
     compaction_requests: CompactionRequests = dataclasses.field(default_factory=CompactionRequests)
@@ -2521,6 +2524,28 @@ def _switch_to_tool_output(
         # Tool Output isn't valid for this request either, e.g. on a model that doesn't support tools.
         return False
     state.default_output_modes[model.model_id] = 'tool'
+    return True
+
+
+def _can_switch_to_auto_tool_choice(request_context: ModelRequestContext) -> bool:
+    """Whether this attempt's framework-resolved forced choice can be retried as automatic."""
+    if request_context.model_request_parameters.forced_tool_choice_rejected:
+        return False
+    if explicit_tool_choice_forces(request_context.model_settings):
+        return False
+    resolved = resolve_tool_choice(request_context.model_settings, request_context.model_request_parameters)
+    return resolved_tool_choice_forces(resolved)
+
+
+def _switch_to_auto_tool_choice(state: GraphAgentState, request_context: ModelRequestContext, error: Exception) -> bool:
+    """Remember a provider's forced-choice rejection and retry an implicit choice as automatic."""
+    if (
+        not isinstance(error, exceptions.ModelFeatureUnsupportedError)
+        or error.feature != 'tool_choice'
+        or not _can_switch_to_auto_tool_choice(request_context)
+    ):
+        return False
+    state.models_rejecting_forced_tool_choice.add(request_context.model.model_id)
     return True
 
 
@@ -4830,6 +4855,8 @@ class ModelRequestNode(AgentNode[DepsT, NodeRunEndT]):
             _keep_default_output_mode(ctx.state, model, model_settings, request_context.model_request_parameters),
             model_settings,
         )
+        if model.model_id in ctx.state.models_rejecting_forced_tool_choice:
+            model_request_parameters = replace(model_request_parameters, forced_tool_choice_rejected=True)
         request_context.model_request_parameters = model_request_parameters
 
         run_context.model_settings = model_settings
@@ -5258,9 +5285,13 @@ class ModelRequestNode(AgentNode[DepsT, NodeRunEndT]):
         request_context: ModelRequestContext,
     ) -> bool:
         """Whether a hook, or a switch to Tool Output (see `_switch_to_tool_output`), can act on a failure to open."""
-        return ctx.deps.root_capability._handles_model_request_error(  # pyright: ignore[reportPrivateUsage]
-            run_context, request_context
-        ) or _can_switch_to_tool_output(request_context, self._inferred_output_params)
+        return (
+            ctx.deps.root_capability._handles_model_request_error(  # pyright: ignore[reportPrivateUsage]
+                run_context, request_context
+            )
+            or _can_switch_to_tool_output(request_context, self._inferred_output_params)
+            or _can_switch_to_auto_tool_choice(request_context)
+        )
 
     async def _start_next_attempt(
         self,
@@ -5415,6 +5446,9 @@ class ModelRequestNode(AgentNode[DepsT, NodeRunEndT]):
             request_context._usage_response_ledger.attempts.extend(error.attempts)  # pyright: ignore[reportPrivateUsage]
         root_capability = ctx.deps.root_capability
         try:
+            if _switch_to_auto_tool_choice(ctx.state, request_context, error):
+                # Before the hooks, so `ModelFallback` moves on only when an explicit forcing request was rejected.
+                raise exceptions.RetryModelRequest()
             if _switch_to_tool_output(ctx.state, request_context, self._inferred_output_params, error):
                 # Before the hooks, so `ModelFallback` only moves on once the same model also failed in Tool Output.
                 raise exceptions.RetryModelRequest()
